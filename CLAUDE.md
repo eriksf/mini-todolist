@@ -41,7 +41,9 @@ The whole tool is a single module, `src/mini_todolist/__init__.py` (the `mini-to
 ## Notes
 
 - Tests live in `tests/test_todolist.py`. Most call `main(["--path", <tmp csv>, ...])` and check output with `capsys`; one end-to-end test shells out to `uv run mini-todolist`. Always pass `--path` with a `tmp_path` file so tests never touch the real `~/.mini-todolist.csv`.
-- `load_todos` validates the CSV (required columns, integer id, priority in `PRIORITIES`, status in `STATUSES`, no short rows) and raises `TodoError` naming the file and line, so every command reports a malformed file as `error: ...` with exit code 1 and leaves it untouched. Keep `tests/test_todolist.py`'s malformed-CSV tests in sync when changing validation.
+- `load_todos` validates the CSV and raises `TodoError` naming the file and line: required columns present and no unexpected ones, no short or surplus fields, integer id, no duplicate ids, priority in `PRIORITIES`, status in `STATUSES`. Files are read as `utf-8-sig` (tolerates Excel's BOM) and written as `utf-8`; non-UTF-8 files are a `TodoError`. `main()` also turns `OSError` (directory as path, permission denied) into `error: ...`. Every command therefore exits 1 with a clean message and leaves a bad file untouched. Keep the malformed-CSV tests in `tests/test_todolist.py` in sync when changing validation.
+- `save_todos` writes atomically (temp file in the same directory, fsync, then `Path.replace`), resolving symlinks first. It prevents truncated files but does not lock, so two simultaneous runs can still overwrite each other's changes.
+- `add` strips the description and rejects empty or whitespace-only ones.
 - A missing CSV is treated as empty; only `add` creates the file (`list`/`done`/etc. do not).
 - `pyproject.toml` pytest `addopts` already enables verbose output and coverage (`--cov=mini_todolist`).
 - `.claude/settings.json` has a PostToolUse hook that runs `ruff check --fix` and `ruff format` after every Edit/Write, so files may be reformatted under you.

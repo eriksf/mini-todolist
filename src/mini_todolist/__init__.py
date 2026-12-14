@@ -2,7 +2,9 @@
 
 import argparse
 import csv
+import os
 import sys
+import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -29,14 +31,32 @@ def load_todos(path: Path) -> list[Todo]:
     """Read all todos from the CSV at `path`; a missing file means no todos."""
     if not path.exists():
         return []
-    with path.open(newline="") as f:
-        reader = csv.DictReader(f)
-        if reader.fieldnames is None:  # completely empty file
-            return []
-        missing = [name for name in FIELDS if name not in reader.fieldnames]
-        if missing:
-            raise TodoError(f"{path}: missing column(s): {', '.join(missing)}")
-        return [_parse_row(path, reader.line_num, row) for row in reader]
+    try:
+        # utf-8-sig tolerates the BOM that Excel adds.
+        with path.open(newline="", encoding="utf-8-sig") as f:
+            reader = csv.DictReader(f)
+            if reader.fieldnames is None:  # completely empty file
+                return []
+            missing = [name for name in FIELDS if name not in reader.fieldnames]
+            if missing:
+                raise TodoError(f"{path}: missing column(s): {', '.join(missing)}")
+            extra = [name for name in reader.fieldnames if name not in FIELDS]
+            if extra:
+                raise TodoError(f"{path}: unexpected column(s): {', '.join(extra)}")
+            todos: list[Todo] = []
+            seen: dict[int, int] = {}  # id -> line it first appeared on
+            for row in reader:
+                todo = _parse_row(path, reader.line_num, row)
+                if todo.id in seen:
+                    raise TodoError(
+                        f"{path}: line {reader.line_num}: duplicate id {todo.id} "
+                        f"(first used on line {seen[todo.id]})"
+                    )
+                seen[todo.id] = reader.line_num
+                todos.append(todo)
+            return todos
+    except UnicodeDecodeError:
+        raise TodoError(f"{path}: file is not valid UTF-8 text") from None
 
 
 def _parse_row(path: Path, line: int, row: dict[str, str | None]) -> Todo:
@@ -45,6 +65,8 @@ def _parse_row(path: Path, line: int, row: dict[str, str | None]) -> Todo:
     def fail(problem: str) -> TodoError:
         return TodoError(f"{path}: line {line}: {problem}")
 
+    if None in row:  # DictReader collects surplus fields under the None key
+        raise fail("row has too many fields")
     if any(row[name] is None for name in FIELDS):
         raise fail("row has too few fields")
     try:
@@ -64,13 +86,39 @@ def _parse_row(path: Path, line: int, row: dict[str, str | None]) -> Todo:
 
 
 def save_todos(path: Path, todos: list[Todo]) -> None:
-    """Write all todos to the CSV at `path`, replacing its contents."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=FIELDS)
-        writer.writeheader()
-        for todo in todos:
-            writer.writerow(asdict(todo))
+    """Write all todos to the CSV at `path`, replacing its contents.
+
+    The data goes to a temporary file in the same directory which is then
+    renamed over `path`, so a crash mid-write never leaves a truncated CSV.
+    """
+    target = path.resolve()  # write through a symlink instead of replacing it
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        "w",
+        newline="",
+        encoding="utf-8",
+        dir=target.parent,
+        prefix=f".{target.name}.",
+        suffix=".tmp",
+        delete=False,
+    ) as f:
+        tmp = Path(f.name)
+        try:
+            writer = csv.DictWriter(f, fieldnames=FIELDS)
+            writer.writeheader()
+            for todo in todos:
+                writer.writerow(asdict(todo))
+            f.flush()
+            os.fsync(f.fileno())
+        except BaseException:
+            f.close()
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        tmp.replace(target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def find_todo(todos: list[Todo], todo_id: int) -> Todo:
@@ -82,9 +130,12 @@ def find_todo(todos: list[Todo], todo_id: int) -> Todo:
 
 
 def cmd_add(args: argparse.Namespace) -> None:
+    description = args.description.strip()
+    if not description:
+        raise TodoError("description must not be empty")
     todos = load_todos(args.path)
     next_id = max((t.id for t in todos), default=0) + 1
-    todo = Todo(id=next_id, description=args.description, priority=args.priority)
+    todo = Todo(id=next_id, description=description, priority=args.priority)
     todos.append(todo)
     save_todos(args.path, todos)
     print(f"Added #{todo.id}: {todo.description} ({todo.priority})")
@@ -185,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         args.func(args)
-    except TodoError as e:
+    except (TodoError, OSError) as e:  # OSError: unreadable/unwritable path
         print(f"error: {e}", file=sys.stderr)
         return 1
     return 0
