@@ -9,6 +9,7 @@ from pathlib import Path
 DEFAULT_PATH = Path.home() / ".mini-todolist.csv"
 PRIORITIES = ("high", "medium", "low")
 PRIORITY_RANK = {name: rank for rank, name in enumerate(PRIORITIES)}
+STATUSES = ("open", "done")
 FIELDS = ("id", "description", "priority", "status")
 
 
@@ -29,15 +30,37 @@ def load_todos(path: Path) -> list[Todo]:
     if not path.exists():
         return []
     with path.open(newline="") as f:
-        return [
-            Todo(
-                id=int(row["id"]),
-                description=row["description"],
-                priority=row["priority"],
-                status=row["status"],
-            )
-            for row in csv.DictReader(f)
-        ]
+        reader = csv.DictReader(f)
+        if reader.fieldnames is None:  # completely empty file
+            return []
+        missing = [name for name in FIELDS if name not in reader.fieldnames]
+        if missing:
+            raise TodoError(f"{path}: missing column(s): {', '.join(missing)}")
+        return [_parse_row(path, reader.line_num, row) for row in reader]
+
+
+def _parse_row(path: Path, line: int, row: dict[str, str | None]) -> Todo:
+    """Validate one CSV row and convert it to a Todo, or raise TodoError."""
+
+    def fail(problem: str) -> TodoError:
+        return TodoError(f"{path}: line {line}: {problem}")
+
+    if any(row[name] is None for name in FIELDS):
+        raise fail("row has too few fields")
+    try:
+        todo_id = int(row["id"])  # type: ignore[arg-type]
+    except ValueError:
+        raise fail(f"invalid id {row['id']!r}") from None
+    if row["priority"] not in PRIORITIES:
+        raise fail(f"invalid priority {row['priority']!r}")
+    if row["status"] not in STATUSES:
+        raise fail(f"invalid status {row['status']!r}")
+    return Todo(
+        id=todo_id,
+        description=row["description"],  # type: ignore[arg-type]
+        priority=row["priority"],  # type: ignore[arg-type]
+        status=row["status"],  # type: ignore[arg-type]
+    )
 
 
 def save_todos(path: Path, todos: list[Todo]) -> None:
