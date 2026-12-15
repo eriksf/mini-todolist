@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -204,6 +205,24 @@ def test_unwritable_directory_reported_cleanly(
         assert capsys.readouterr().err.startswith("error: ")
     finally:
         locked.chmod(0o755)
+
+
+# --- running the module directly ------------------------------------------
+
+
+def test_module_runs_with_dash_m(csv_path: Path) -> None:
+    def cli(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "mini_todolist.cli", "--path", str(csv_path), *args],
+            capture_output=True,
+            text=True,
+        )
+
+    assert cli("add", "via module").returncode == 0
+    assert "via module" in cli("list").stdout
+    failure = cli("done", "99")
+    assert failure.returncode == 1  # main()'s return value becomes the exit code
+    assert "No todo with id 99" in failure.stderr
 
 
 # --- end-to-end through the installed script ------------------------------

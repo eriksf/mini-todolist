@@ -124,3 +124,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
     return 0
+
+
+if __name__ == "__main__":  # pragma: no cover (exercised via subprocess in tests)
+    sys.exit(main())
