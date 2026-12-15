@@ -30,13 +30,29 @@ cd mini-todolist
 uv sync    # creates .venv and installs the package plus dev tools (pytest, ruff)
 ```
 
+### Project layout
+
+```
+src/mini_todolist/
+  models.py    # Todo dataclass, TodoError, constants, pure helpers (find_todo, next_id, sort_todos)
+  storage.py   # CSV load (with validation) and atomic save
+  cli.py       # argparse commands, table formatting, main() entry point
+tests/
+  conftest.py       # shared fixtures
+  test_models.py    # unit tests for models
+  test_storage.py   # CSV loading/validation/atomic-write tests
+  test_cli.py       # command tests via main(), plus an end-to-end test
+```
+
+Dependencies point one way: `cli` -> `storage` -> `models`.
+
 ### Testing
 
-Tests live in `tests/` and run with pytest:
+Tests live in `tests/` (one file per module) and run with pytest:
 
 ```sh
 uv run pytest                                      # run the whole suite
-uv run pytest tests/test_file.py -k "test_name"    # run a single test
+uv run pytest tests/test_cli.py -k "test_name"     # run a single test
 ```
 
 Use the `--path` flag in tests so they write to a temporary CSV rather than `~/.mini-todolist.csv`.

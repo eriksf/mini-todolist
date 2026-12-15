@@ -14,7 +14,7 @@ dependencies = []
 Repository = "https://github.com/TACC/mini-todolist"
 
 [project.scripts]
-mini-todolist = "mini_todolist:main"
+mini-todolist = "mini_todolist.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14.0"]
